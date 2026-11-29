@@ -92,18 +92,26 @@ if [[ -n "$vm_id" ]]; then
     subscription_lower=$(printf '%s' "$subscription" | tr '[:upper:]' '[:lower:]')
     [[ "$vm_id_lower" == "/subscriptions/$subscription_lower/resourcegroups/"* ]] \
         || fail 'The previously deployed VM is not in the selected subscription. Use a new azd environment for a new VM.'
-    vm_query="join('|', [location, join(',', zones || \`[]\`)])"
+    vm_query="join('|', [location, join(',', zones || \`[]\`), to_string(storageProfile.osDisk.diskSizeGb)])"
     if ! vm_info=$(az vm show --ids "$vm_id" --subscription "$subscription" \
         --query "$vm_query" --output tsv --only-show-errors); then
         fail 'Could not verify the previously deployed VM. Check its AZURE_VM_ID and Azure CLI access.'
     fi
-    IFS='|' read -r existing_location existing_zone <<< "$vm_info"
+    IFS='|' read -r existing_location existing_zone existing_os_disk_size <<< "$vm_info"
     existing_location=$(printf '%s' "$existing_location" | tr '[:upper:]' '[:lower:]')
     [[ "$existing_location" == "$location" && "$existing_zone" =~ ^[1-4]$ ]] \
         || fail 'The previously deployed VM has a different region or no supported single zone. Use a new azd environment for a new VM.'
     [[ -z "$zone" || "$zone" == "$existing_zone" ]] \
         || fail "VM_ZONE $zone differs from the existing VM zone $existing_zone. An existing VM cannot be moved by reprovisioning."
     zone=$existing_zone
+    os_disk_size=${VM_OS_DISK_SIZE_GB:-$(get_value VM_OS_DISK_SIZE_GB)}
+    if [[ -z "$os_disk_size" ]]; then
+        # Keep the deployed size; a running VM's OS disk cannot be resized by reprovisioning.
+        [[ "$existing_os_disk_size" =~ ^[0-9]+$ ]] \
+            || fail 'Could not read the OS disk size of the previously deployed VM.'
+        set_values+=("VM_OS_DISK_SIZE_GB=$existing_os_disk_size")
+        write_hook_message "[INFO] Keeping the existing OS disk size of $existing_os_disk_size GiB."
+    fi
 fi
 selected_zone=$(bash "$shared_dir/validate-region.sh" "$location" "$subscription" "$vm_size" \
     "$image_publisher" "$image_offer" "$image_sku" "$image_version" "$zone" select)

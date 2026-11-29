@@ -12,7 +12,8 @@ Agent Box는 Bastion Developer로 접속하고 NAT Gateway를 사용하는 Windo
 | --- | --- |
 | 이미지 | `microsoftwindowsdesktop:windows-11:win11-26h2-ent:latest` |
 | VM | `Standard_D64ds_v7` |
-| OS 디스크 | Premium SSD, 127 GiB |
+| OS 디스크 | Premium SSD, 256 GiB |
+| 데이터 디스크 | Premium SSD, 4 TiB(4,096 GiB), LUN 0. 처음 로그인한 뒤 Windows에서 초기화 |
 | 부팅 보안 | Trusted Launch, Secure Boot, vTPM |
 | Windows 로그인 | 기본 `.\agentboxuser`, 로컬 관리자 |
 | 접속 | Azure portal의 Bastion Developer. VM 공용 IP와 공용 RDP 규칙 없음 |
@@ -117,6 +118,49 @@ uv.exe python install 3.14 --default --no-config --no-progress
 1. `wsl -d Ubuntu`를 실행해 첫 번째 Linux 사용자를 만듭니다.
 1. Docker Desktop을 시작해 최초 실행 설정과 약관 확인을 마치고 Linux 컨테이너를 확인합니다.
 1. Copilot app에 로그인하고 필요에 따라 Azure CLI와 GitHub CLI를 인증합니다.
+
+## 디스크
+
+디스크 기본값을 바꾸려면 프로비저닝 전에 다음 azd 환경 값을 설정합니다. 4 TiB Premium SSD는 월 비용이 상당하므로 비용을 줄이려면 `StandardSSD_LRS`를 사용합니다.
+
+| azd 환경 값 | 기본값 | 설명 |
+| --- | --- | --- |
+| `VM_OS_DISK_SIZE_GB` | `256` | OS 디스크 크기(GiB), 127~4,095 |
+| `VM_OS_DISK_TYPE` | `Premium_LRS` | `Premium_LRS`, `StandardSSD_LRS`, `Standard_LRS` 중 하나 |
+| `VM_DATA_DISK_SIZE_GB` | `4096` | 데이터 디스크 크기(GiB), 4~32,767 |
+| `VM_DATA_DISK_TYPE` | `Premium_LRS` | `Premium_LRS`, `StandardSSD_LRS`, `Standard_LRS` 중 하나 |
+
+```bash
+azd env set VM_DATA_DISK_SIZE_GB 4096
+azd env set VM_DATA_DISK_TYPE StandardSSD_LRS
+```
+
+### 데이터 디스크 초기화
+
+데이터 디스크는 빈 상태로 연결됩니다. 로그인한 뒤 PowerShell을 관리자 권한으로 실행하고 다음 명령으로 GPT 파티션과 NTFS 볼륨을 만들어 사용 가능한 다음 드라이브 문자를 할당합니다. 초기화되지 않은(`RAW`) 디스크만 선택합니다.
+
+```powershell
+Get-Disk | Where-Object PartitionStyle -eq 'RAW' |
+    Initialize-Disk -PartitionStyle GPT -PassThru |
+    New-Partition -AssignDriveLetter -UseMaximumSize |
+    Format-Volume -FileSystem NTFS -NewFileSystemLabel 'Data' -Confirm:$false
+```
+
+### 기존 VM
+
+- 기존 VM이 있는 환경을 다시 프로비저닝할 때 `VM_OS_DISK_SIZE_GB` 값이 없으면 preprovision 훅이 현재 OS 디스크 크기를 저장합니다. 따라서 실행 중인 VM의 OS 디스크 크기를 바꾸지 않습니다. 데이터 디스크가 추가되기 전에 만든 환경에는 다음 `azd provision` 때 빈 데이터 디스크가 연결됩니다.
+- OS 디스크를 확장하려면 VM 할당을 해제해야 합니다. 먼저 백업한 뒤 Azure CLI로 디스크를 확장하고 같은 크기를 azd 환경에 저장합니다. 디스크는 축소할 수 없습니다.
+
+  ```bash
+  az vm deallocate --ids "$(azd env get-value AZURE_VM_ID)"
+  az disk update --resource-group "$(azd env get-value AZURE_RESOURCE_GROUP)" \
+    --name "$(az vm show --ids "$(azd env get-value AZURE_VM_ID)" --query storageProfile.osDisk.name --output tsv)" \
+    --size-gb 512
+  az vm start --ids "$(azd env get-value AZURE_VM_ID)"
+  azd env set VM_OS_DISK_SIZE_GB 512
+  ```
+
+- 디스크를 확장한 뒤 Windows의 **디스크 관리 > 볼륨 확장**으로 볼륨을 늘립니다. 볼륨 뒤에 복구 파티션이 있으면 확장이 막힐 수 있습니다.
 
 ## Foundry 출력
 

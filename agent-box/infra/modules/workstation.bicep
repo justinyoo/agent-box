@@ -26,6 +26,12 @@ param confirmWindowsClientLicense bool
 param osDiskSizeGb int
 
 param osDiskType string
+
+@minValue(4)
+@maxValue(32767)
+param dataDiskSizeGb int
+
+param dataDiskType string
 param diskControllerType string
 param acceleratedNetworking bool
 param vnetAddressPrefix string
@@ -185,7 +191,20 @@ resource virtualMachine 'Microsoft.Compute/virtualMachines@2025-04-01' = {
           storageAccountType: osDiskType
         }
       }
-      dataDisks: []
+      dataDisks: [
+        {
+          lun: 0
+          name: 'datadisk-${resourceToken}'
+          createOption: 'Empty'
+          // Host caching is unsupported for disks of 4 TiB or larger.
+          caching: 'None'
+          diskSizeGB: dataDiskSizeGb
+          deleteOption: 'Delete'
+          managedDisk: {
+            storageAccountType: dataDiskType
+          }
+        }
+      ]
     }
     osProfile: {
       computerName: computerName

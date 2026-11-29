@@ -65,7 +65,8 @@ def make_fake_az(binary):
         " 'eastus2,centralus' if mode == 'multiple-locations' else value('--location')]))\n"
         "elif args[:2] == ['vm', 'show']:\n"
         "    if mode == 'vm-error': print('VM lookup failed', file=sys.stderr); sys.exit(1)\n"
-        "    print(os.environ.get('AZ_TEST_VM_LOCATION', 'eastus2') + '|' + os.environ.get('AZ_TEST_VM_ZONE', '2'))\n"
+        "    print(os.environ.get('AZ_TEST_VM_LOCATION', 'eastus2') + '|' + os.environ.get('AZ_TEST_VM_ZONE', '2')"
+        " + '|' + os.environ.get('AZ_TEST_VM_OS_DISK_SIZE', '127'))\n"
         "else: print('unexpected az command', file=sys.stderr); sys.exit(2)\n"
     )
     executable.chmod(0o755)
@@ -173,6 +174,7 @@ def check_hooks():
             assert state["MAI_FOUNDRY_REGION"] == "eastus"
             assert state["MAI_IMAGE_CAPACITY"] == "2"
             assert state["VM_ZONE"] == "1"
+            assert "VM_OS_DISK_SIZE_GB" not in state
             assert "APP_MOD_VM_SIZE" not in state
 
             for mode, message in (
@@ -276,6 +278,22 @@ def check_hooks():
             result = invoke_hook(platform, existing_env)
             assert result.returncode == 0, result.stdout + result.stderr
             assert json.loads(store_path.read_text())[existing_name]["VM_ZONE"] == "2"
+            assert json.loads(store_path.read_text())[existing_name]["VM_OS_DISK_SIZE_GB"] == "127"
+            explicit_disk_name = f"{platform}-existing-vm-disk"
+            saved = json.loads(store_path.read_text())
+            saved[explicit_disk_name] = {**saved[existing_name], "VM_OS_DISK_SIZE_GB": "512"}
+            store_path.write_text(json.dumps(saved))
+            explicit_disk = invoke_hook(platform, {**existing_env, "AZURE_ENV_NAME": explicit_disk_name})
+            assert explicit_disk.returncode == 0, explicit_disk.stdout + explicit_disk.stderr
+            assert json.loads(store_path.read_text())[explicit_disk_name]["VM_OS_DISK_SIZE_GB"] == "512"
+            saved = json.loads(store_path.read_text())
+            saved[f"{platform}-existing-no-disk"] = {"AZURE_VM_ID": saved[existing_name]["AZURE_VM_ID"]}
+            store_path.write_text(json.dumps(saved))
+            no_disk_size = invoke_hook(platform, {
+                **existing_env, "AZURE_ENV_NAME": f"{platform}-existing-no-disk",
+                "AZ_TEST_VM_OS_DISK_SIZE": "",
+            })
+            assert no_disk_size.returncode != 0 and "OS disk size" in no_disk_size.stdout + no_disk_size.stderr, (platform, no_disk_size.returncode, no_disk_size.stdout + no_disk_size.stderr)
             cleared = invoke_hook(platform, {**existing_env, "VM_ZONE": ""})
             assert cleared.returncode == 0, cleared.stdout + cleared.stderr
             assert json.loads(store_path.read_text())[existing_name]["VM_ZONE"] == "2"
@@ -894,6 +912,11 @@ def check_templates(directory):
     assert "name: 'cogsvc-${resourceToken}-${maiFoundryRegion}'" in agent_source
     assert "projectName: 'proj-${resourceToken}-${maiFoundryRegion}'" in agent_source
     assert "int(osDiskSizeGb)" in agent_source
+    assert "int(dataDiskSizeGb)" in agent_source
+    assert agent_main["parameters"]["osDiskSizeGb"]["defaultValue"] == "256"
+    assert agent_main["parameters"]["dataDiskSizeGb"]["defaultValue"] == "4096"
+    assert agent_bindings["dataDiskSizeGb"]["value"] == "${VM_DATA_DISK_SIZE_GB}"
+    assert agent_bindings["dataDiskType"]["value"] == "${VM_DATA_DISK_TYPE}"
     assert "int(maiImageCapacity)" in agent_source
     assert "bool(acceleratedNetworking)" in agent_source
     assert "bool(autoShutdownEnabled)" in agent_source
@@ -938,6 +961,15 @@ def check_templates(directory):
     assert vm["properties"]["storageProfile"]["osDisk"]["name"] == (
         "[format('osdisk-{0}', parameters('resourceToken'))]"
     )
+    assert vm["properties"]["storageProfile"]["dataDisks"] == [{
+        "lun": 0,
+        "name": "[format('datadisk-{0}', parameters('resourceToken'))]",
+        "createOption": "Empty",
+        "caching": "None",
+        "diskSizeGB": "[parameters('dataDiskSizeGb')]",
+        "deleteOption": "Delete",
+        "managedDisk": {"storageAccountType": "[parameters('dataDiskType')]"},
+    }]
     assert vm["properties"]["securityProfile"] == {
         "securityType": "TrustedLaunch",
         "uefiSettings": {"secureBootEnabled": True, "vTpmEnabled": True},

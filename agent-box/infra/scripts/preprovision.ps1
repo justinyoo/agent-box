@@ -94,19 +94,27 @@ if ($vmId) {
     if (-not $vmId.StartsWith("/subscriptions/$subscription/resourceGroups/", [StringComparison]::OrdinalIgnoreCase)) {
         throw 'The previously deployed VM is not in the selected subscription. Use a new azd environment for a new VM.'
     }
-    $query = "join('|', [location, join(',', zones || ``[]``)])"
+    $query = "join('|', [location, join(',', zones || ``[]``), to_string(storageProfile.osDisk.diskSizeGb)])"
     $vmInfo = & az vm show --ids $vmId --subscription $subscription --query $query --output tsv --only-show-errors
     if ($LASTEXITCODE -ne 0) {
         throw 'Could not verify the previously deployed VM. Check its AZURE_VM_ID and Azure CLI access.'
     }
     $vmParts = ([string]($vmInfo -join "`n")) -split '\|'
-    if ($vmParts.Length -ne 2 -or $vmParts[0] -ine $location -or $vmParts[1] -cnotmatch '^[1-4]$') {
+    if ($vmParts.Length -ne 3 -or $vmParts[0] -ine $location -or $vmParts[1] -cnotmatch '^[1-4]$') {
         throw 'The previously deployed VM has a different region or no supported single zone. Use a new azd environment for a new VM.'
     }
     if ($zone -and $zone -cne $vmParts[1]) {
         throw "VM_ZONE $zone differs from the existing VM zone $($vmParts[1]). An existing VM cannot be moved by reprovisioning."
     }
     $zone = $vmParts[1]
+    if (-not (Get-Setting 'VM_OS_DISK_SIZE_GB' '')) {
+        # Keep the deployed size; a running VM's OS disk cannot be resized by reprovisioning.
+        if ($vmParts[2] -cnotmatch '^[0-9]+$') {
+            throw 'Could not read the OS disk size of the previously deployed VM.'
+        }
+        $setValues += "VM_OS_DISK_SIZE_GB=$($vmParts[2])"
+        Write-HookMessage "[INFO] Keeping the existing OS disk size of $($vmParts[2]) GiB."
+    }
 }
 $selectedZone = & (Join-Path $sharedDir 'validate-region.ps1') -Region $location -Subscription $subscription `
     -VmSize $vmSize -Publisher $publisher -Offer $offer -Sku $sku -Version $version -Zone $zone -SelectZone

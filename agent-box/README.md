@@ -12,7 +12,8 @@ Agent Box provisions a Windows 11 Enterprise development VM with Bastion Develop
 | --- | --- |
 | Image | `microsoftwindowsdesktop:windows-11:win11-26h2-ent:latest` |
 | VM | `Standard_D64ds_v7` |
-| OS disk | Premium SSD, 127 GiB |
+| OS disk | Premium SSD, 256 GiB |
+| Data disk | Premium SSD, 4 TiB (4,096 GiB), LUN 0. Initialize it in Windows after the first sign-in |
 | Boot security | Trusted Launch, Secure Boot, vTPM |
 | Windows login | Default `.\agentboxuser`, local administrator |
 | Access | Bastion Developer in the Azure portal; no VM public IP or public RDP rule |
@@ -117,6 +118,49 @@ uv.exe python install 3.14 --default --no-config --no-progress
 1. Run `wsl -d Ubuntu` to create the first Linux user.
 1. Start Docker Desktop, complete its first-run setup and terms, and verify Linux containers.
 1. Sign in to the Copilot app and authenticate the Azure/GitHub CLIs as needed.
+
+## Disks
+
+Set the following azd environment values before provisioning to change the disk defaults. A Premium SSD of 4 TiB has a significant monthly cost; use `StandardSSD_LRS` to reduce it.
+
+| azd environment value | Default | Description |
+| --- | --- | --- |
+| `VM_OS_DISK_SIZE_GB` | `256` | OS disk size in GiB, 127 to 4,095 |
+| `VM_OS_DISK_TYPE` | `Premium_LRS` | `Premium_LRS`, `StandardSSD_LRS`, or `Standard_LRS` |
+| `VM_DATA_DISK_SIZE_GB` | `4096` | Data disk size in GiB, 4 to 32,767 |
+| `VM_DATA_DISK_TYPE` | `Premium_LRS` | `Premium_LRS`, `StandardSSD_LRS`, or `Standard_LRS` |
+
+```bash
+azd env set VM_DATA_DISK_SIZE_GB 4096
+azd env set VM_DATA_DISK_TYPE StandardSSD_LRS
+```
+
+### Initialize the data disk
+
+The data disk is attached empty. After signing in, run the following in PowerShell as administrator to create a GPT partition and an NTFS volume on the next available drive letter. It only selects uninitialized (`RAW`) disks.
+
+```powershell
+Get-Disk | Where-Object PartitionStyle -eq 'RAW' |
+    Initialize-Disk -PartitionStyle GPT -PassThru |
+    New-Partition -AssignDriveLetter -UseMaximumSize |
+    Format-Volume -FileSystem NTFS -NewFileSystemLabel 'Data' -Confirm:$false
+```
+
+### Existing VMs
+
+- When reprovisioning an environment with an existing VM and no `VM_OS_DISK_SIZE_GB` value, the preprovision hook saves the current OS disk size so the running VM's OS disk is not resized. Environments created before the data disk was added receive an empty data disk on the next `azd provision`.
+- Expanding an OS disk requires deallocating the VM. Back up first, then expand the disk with Azure CLI and save the same size in the azd environment. Disks cannot be shrunk.
+
+  ```bash
+  az vm deallocate --ids "$(azd env get-value AZURE_VM_ID)"
+  az disk update --resource-group "$(azd env get-value AZURE_RESOURCE_GROUP)" \
+    --name "$(az vm show --ids "$(azd env get-value AZURE_VM_ID)" --query storageProfile.osDisk.name --output tsv)" \
+    --size-gb 512
+  az vm start --ids "$(azd env get-value AZURE_VM_ID)"
+  azd env set VM_OS_DISK_SIZE_GB 512
+  ```
+
+- After expanding a disk, extend the volume in Windows with **Disk Management > Extend Volume**. A recovery partition placed after the volume can block extension.
 
 ## Foundry outputs
 

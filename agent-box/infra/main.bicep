@@ -103,7 +103,7 @@ param imageVersion string = 'latest'
 
 @minLength(1)
 @maxLength(4)
-param osDiskSizeGb string = '127'
+param osDiskSizeGb string = '256'
 
 @allowed([
   'Premium_LRS'
@@ -111,6 +111,17 @@ param osDiskSizeGb string = '127'
   'Standard_LRS'
 ])
 param osDiskType string = 'Premium_LRS'
+
+@minLength(1)
+@maxLength(5)
+param dataDiskSizeGb string = '4096'
+
+@allowed([
+  'Premium_LRS'
+  'StandardSSD_LRS'
+  'Standard_LRS'
+])
+param dataDiskType string = 'Premium_LRS'
 @allowed([
   'NVMe'
   'SCSI'
@@ -171,6 +182,8 @@ module workstation './modules/workstation.bicep' = {
     confirmWindowsClientLicense: confirmWindowsClientLicense
     osDiskSizeGb: int(osDiskSizeGb)
     osDiskType: osDiskType
+    dataDiskSizeGb: int(dataDiskSizeGb)
+    dataDiskType: dataDiskType
     diskControllerType: diskControllerType
     acceleratedNetworking: bool(acceleratedNetworking)
     vnetAddressPrefix: vnetAddressPrefix

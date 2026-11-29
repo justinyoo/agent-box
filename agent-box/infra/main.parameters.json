@@ -24,6 +24,8 @@
     "imageVersion": { "value": "${VM_IMAGE_VERSION}" },
     "osDiskSizeGb": { "value": "${VM_OS_DISK_SIZE_GB}" },
     "osDiskType": { "value": "${VM_OS_DISK_TYPE}" },
+    "dataDiskSizeGb": { "value": "${VM_DATA_DISK_SIZE_GB}" },
+    "dataDiskType": { "value": "${VM_DATA_DISK_TYPE}" },
     "diskControllerType": { "value": "${VM_DISK_CONTROLLER}" },
     "acceleratedNetworking": { "value": "${VM_ACCELERATED_NETWORKING}" },
     "vnetAddressPrefix": { "value": "${VM_VNET_PREFIX}" },
