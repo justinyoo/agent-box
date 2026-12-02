@@ -94,7 +94,7 @@ if ($vmId) {
     if (-not $vmId.StartsWith("/subscriptions/$subscription/resourceGroups/", [StringComparison]::OrdinalIgnoreCase)) {
         throw 'The previously deployed VM is not in the selected subscription. Use a new azd environment for a new VM.'
     }
-    $query = "join('|', [location, join(',', zones || ``[]``), to_string(storageProfile.osDisk.diskSizeGb)])"
+    $query = "join('|', [location, join(',', zones || ``[]``), storageProfile.osDisk.managedDisk.id || ''])"
     $vmInfo = & az vm show --ids $vmId --subscription $subscription --query $query --output tsv --only-show-errors
     if ($LASTEXITCODE -ne 0) {
         throw 'Could not verify the previously deployed VM. Check its AZURE_VM_ID and Azure CLI access.'
@@ -109,11 +109,18 @@ if ($vmId) {
     $zone = $vmParts[1]
     if (-not (Get-Setting 'VM_OS_DISK_SIZE_GB' '')) {
         # Keep the deployed size; a running VM's OS disk cannot be resized by reprovisioning.
-        if ($vmParts[2] -cnotmatch '^[0-9]+$') {
+        # Read it from the disk resource because a deallocated VM reports no OS disk size.
+        $osDiskSize = ''
+        if ($vmParts[2]) {
+            $osDiskSize = [string]((& az disk show --ids $vmParts[2] --subscription $subscription `
+                --query diskSizeGB --output tsv --only-show-errors) -join '')
+            if ($LASTEXITCODE -ne 0) { $osDiskSize = '' }
+        }
+        if ($osDiskSize -cnotmatch '^[0-9]+$') {
             throw 'Could not read the OS disk size of the previously deployed VM.'
         }
-        $setValues += "VM_OS_DISK_SIZE_GB=$($vmParts[2])"
-        Write-HookMessage "[INFO] Keeping the existing OS disk size of $($vmParts[2]) GiB."
+        $setValues += "VM_OS_DISK_SIZE_GB=$osDiskSize"
+        Write-HookMessage "[INFO] Keeping the existing OS disk size of $osDiskSize GiB."
     }
 }
 $selectedZone = & (Join-Path $sharedDir 'validate-region.ps1') -Region $location -Subscription $subscription `

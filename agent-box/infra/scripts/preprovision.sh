@@ -92,12 +92,12 @@ if [[ -n "$vm_id" ]]; then
     subscription_lower=$(printf '%s' "$subscription" | tr '[:upper:]' '[:lower:]')
     [[ "$vm_id_lower" == "/subscriptions/$subscription_lower/resourcegroups/"* ]] \
         || fail 'The previously deployed VM is not in the selected subscription. Use a new azd environment for a new VM.'
-    vm_query="join('|', [location, join(',', zones || \`[]\`), to_string(storageProfile.osDisk.diskSizeGb)])"
+    vm_query="join('|', [location, join(',', zones || \`[]\`), storageProfile.osDisk.managedDisk.id || ''])"
     if ! vm_info=$(az vm show --ids "$vm_id" --subscription "$subscription" \
         --query "$vm_query" --output tsv --only-show-errors); then
         fail 'Could not verify the previously deployed VM. Check its AZURE_VM_ID and Azure CLI access.'
     fi
-    IFS='|' read -r existing_location existing_zone existing_os_disk_size <<< "$vm_info"
+    IFS='|' read -r existing_location existing_zone existing_os_disk_id <<< "$vm_info"
     existing_location=$(printf '%s' "$existing_location" | tr '[:upper:]' '[:lower:]')
     [[ "$existing_location" == "$location" && "$existing_zone" =~ ^[1-4]$ ]] \
         || fail 'The previously deployed VM has a different region or no supported single zone. Use a new azd environment for a new VM.'
@@ -107,6 +107,12 @@ if [[ -n "$vm_id" ]]; then
     os_disk_size=${VM_OS_DISK_SIZE_GB:-$(get_value VM_OS_DISK_SIZE_GB)}
     if [[ -z "$os_disk_size" ]]; then
         # Keep the deployed size; a running VM's OS disk cannot be resized by reprovisioning.
+        # Read it from the disk resource because a deallocated VM reports no OS disk size.
+        existing_os_disk_size=''
+        if [[ -n "$existing_os_disk_id" ]]; then
+            existing_os_disk_size=$(az disk show --ids "$existing_os_disk_id" --subscription "$subscription" \
+                --query diskSizeGB --output tsv --only-show-errors) || existing_os_disk_size=''
+        fi
         [[ "$existing_os_disk_size" =~ ^[0-9]+$ ]] \
             || fail 'Could not read the OS disk size of the previously deployed VM.'
         set_values+=("VM_OS_DISK_SIZE_GB=$existing_os_disk_size")

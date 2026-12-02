@@ -66,7 +66,9 @@ def make_fake_az(binary):
         "elif args[:2] == ['vm', 'show']:\n"
         "    if mode == 'vm-error': print('VM lookup failed', file=sys.stderr); sys.exit(1)\n"
         "    print(os.environ.get('AZ_TEST_VM_LOCATION', 'eastus2') + '|' + os.environ.get('AZ_TEST_VM_ZONE', '2')"
-        " + '|' + os.environ.get('AZ_TEST_VM_OS_DISK_SIZE', '127'))\n"
+        " + '|/subscriptions/test/resourceGroups/rg/providers/Microsoft.Compute/disks/osdisk')\n"
+        "elif args[:2] == ['disk', 'show']:\n"
+        "    print(os.environ.get('AZ_TEST_VM_OS_DISK_SIZE', '127'))\n"
         "else: print('unexpected az command', file=sys.stderr); sys.exit(2)\n"
     )
     executable.chmod(0o755)
